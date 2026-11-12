@@ -42,6 +42,9 @@ test('all refreshed session cookies survive a protected page response', async ()
   expect(response.status).toBe(200);
   expect(response.cookies.get('session.0')?.value).toBe('first');
   expect(response.cookies.get('session.1')?.value).toBe('second');
+  expect(response.headers.get('cache-control')).toBe('private, no-store');
+  expect(response.headers.get('pragma')).toBe('no-cache');
+  expect(response.headers.get('expires')).toBe('0');
 });
 
 test.each(['denied', 'unavailable'] as const)('blocks %s admission on private routes', async admission => {
@@ -57,6 +60,14 @@ test('auth redirects preserve refreshed cookies', async () => {
   expect(response.headers.get('location')).toBe('https://delta.example.invalid/app');
   expect(response.cookies.get('session.0')?.value).toBe('first');
   expect(response.cookies.get('session.1')?.value).toBe('second');
+  expect(response.headers.get('cache-control')).toBe('private, no-store');
+});
+
+test.each(['x-middleware-subrequest', 'x-user-id', 'x-user-role'])('untrusted %s does not grant page access', async header => {
+  refreshCookies(null);
+  const response = await middleware(new NextRequest('https://delta.example.invalid/hq', { headers: { [header]: 'middleware:middleware:middleware:admin' } }));
+  expect(response.status).toBe(307);
+  expect(response.headers.get('location')).toContain('/login?redirect=%2Fhq');
 });
 test('owner sign-in defaults to HQ and preserves an explicit safe destination', async () => {
   process.env.DELTA_HQ_OWNER_USER_ID = 'fixture-owner';

@@ -22,6 +22,16 @@ const PROTECTED_ROUTES = [
 const AUTH_ROUTES = ['/login', '/signup'];
 const OS_CONSOLE_ROUTE = '/os';
 const LOCAL_ONLY_ROUTES = ['/os', '/demo', '/dashboard', '/observatory-preview', '/workspace-preview'];
+const PRIVATE_AUTH_HEADERS = {
+  'Cache-Control': 'private, no-store',
+  Pragma: 'no-cache',
+  Expires: '0',
+};
+
+function privateAuthResponse(response: NextResponse): NextResponse {
+  for (const [name, value] of Object.entries(PRIVATE_AUTH_HEADERS)) response.headers.set(name, value);
+  return response;
+}
 
 function isOsConsoleRoute(pathname: string): boolean {
   return pathname === OS_CONSOLE_ROUTE || pathname.startsWith(`${OS_CONSOLE_ROUTE}/`);
@@ -76,11 +86,12 @@ export async function proxy(request: NextRequest) {
     const isProtectedRoute = PROTECTED_ROUTES.some(route => pathname.startsWith(route));
     const isDevelopmentOwnerHq = pathname.startsWith(OWNER_HQ_ROUTE) && process.env.NODE_ENV !== 'production';
     if (isProtectedRoute && !isDevelopmentOwnerHq) {
-      return new NextResponse('Service unavailable', { status: 503 });
+      return privateAuthResponse(new NextResponse('Service unavailable', { status: 503 }));
     }
     return NextResponse.next();
   }
 
+  response = privateAuthResponse(response);
   const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
     global: { fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(5000), cache: 'no-store' }) },
     cookies: {
@@ -89,7 +100,8 @@ export async function proxy(request: NextRequest) {
       },
       setAll(cookiesToSet) {
         cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
-        response = NextResponse.next({ request: { headers: request.headers } });
+        // Refresh cookies and account-dependent responses must never enter a shared cache.
+        response = privateAuthResponse(NextResponse.next({ request: { headers: request.headers } }));
         cookiesToSet.forEach(({ name, value, options }) => {
           response.cookies.set(name, value, options);
         });
@@ -98,8 +110,8 @@ export async function proxy(request: NextRequest) {
   });
 
   let user;
-  try { const result = await supabase.auth.getUser(); user = result.data.user; }
-  catch { return new NextResponse('Authentication temporarily unavailable', { status: 503, headers: { 'Cache-Control': 'private, no-store' } }); }
+  try { const result = await supabase.auth.getUser(); user = result.error ? null : result.data.user; }
+  catch { return privateAuthResponse(new NextResponse('Authentication temporarily unavailable', { status: 503 })); }
 
   if (isHqApi) {
     if (!user) return hqApiDenied(401);
@@ -111,7 +123,7 @@ export async function proxy(request: NextRequest) {
   const isAuthRoute = AUTH_ROUTES.some(route => pathname.startsWith(route));
 
   const redirectWithCookies = (url: URL) => {
-    const redirect = NextResponse.redirect(url);
+    const redirect = privateAuthResponse(NextResponse.redirect(url));
     response.cookies.getAll().forEach(cookie => redirect.cookies.set(cookie));
     return redirect;
   };
@@ -123,10 +135,10 @@ export async function proxy(request: NextRequest) {
   }
 
   if (isProtected && user) {
-    if (user.is_anonymous || !user.email_confirmed_at) return new NextResponse('Access denied', { status: 403 });
+    if (user.is_anonymous || !user.email_confirmed_at) return privateAuthResponse(new NextResponse('Access denied', { status: 403 }));
     let data;
     try { ({ data } = await supabase.auth.getSession()); }
-    catch { return new NextResponse('Authentication temporarily unavailable', { status: 503 }); }
+    catch { return privateAuthResponse(new NextResponse('Authentication temporarily unavailable', { status: 503 })); }
     const admission = await accountAdmission(data.session?.access_token || '', user.id);
     if (admission !== 'approved') return new NextResponse('Account access unavailable', {
       status: admission === 'denied' ? 403 : 503, headers: { 'Cache-Control': 'private, no-store' },

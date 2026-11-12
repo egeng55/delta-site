@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authorizeAccessOwner } from "@/lib/accessRequestServer";
+import { readLimitedJson, RequestInputError } from "@/lib/requestSafety";
 import {
   canOwnerTransitionAccessRequest,
   isAccessRequestStatus,
@@ -10,10 +11,14 @@ interface RouteContext {
   params: Promise<{ id: string }>;
 }
 
+function privateJson(body: unknown, init: ResponseInit = {}) {
+  return NextResponse.json(body, { ...init, headers: { "Cache-Control": "private, no-store" } });
+}
+
 export async function PATCH(request: NextRequest, context: RouteContext) {
   const authorization = await authorizeAccessOwner(request);
   if (!authorization.ok) {
-    return NextResponse.json(
+    return privateJson(
       { error: authorization.error },
       { status: authorization.status },
     );
@@ -23,16 +28,16 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
   let body: unknown;
 
   try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid request." }, { status: 400 });
+    body = await readLimitedJson(request, 2048);
+  } catch (error) {
+    return privateJson({ error: "Invalid request." }, { status: error instanceof RequestInputError ? error.status : 400 });
   }
 
   const requestedStatus =
     typeof body === "object" && body !== null ? Reflect.get(body, "status") : undefined;
 
   if (!isAccessRequestStatus(requestedStatus) || requestedStatus === "invited") {
-    return NextResponse.json({ error: "Invalid access request state." }, { status: 400 });
+    return privateJson({ error: "Invalid access request state." }, { status: 400 });
   }
 
   const { data: current, error: lookupError } = await authorization.client
@@ -43,21 +48,21 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
 
   if (lookupError) {
     console.error("Access request lookup failed:", lookupError);
-    return NextResponse.json({ error: "Could not update access request." }, { status: 500 });
+    return privateJson({ error: "Could not update access request." }, { status: 500 });
   }
 
   if (!current) {
-    return NextResponse.json({ error: "Access request not found." }, { status: 404 });
+    return privateJson({ error: "Access request not found." }, { status: 404 });
   }
 
   if (!isAccessRequestStatus(current.status)) {
     console.error("Access request has an invalid stored state:", current.status);
-    return NextResponse.json({ error: "Could not update access request." }, { status: 500 });
+    return privateJson({ error: "Could not update access request." }, { status: 500 });
   }
 
   const currentStatus: AccessRequestStatus = current.status;
   if (!canOwnerTransitionAccessRequest(currentStatus, requestedStatus)) {
-    return NextResponse.json({ error: "Invalid lifecycle transition." }, { status: 409 });
+    return privateJson({ error: "Invalid lifecycle transition." }, { status: 409 });
   }
 
   const { data, error } = await authorization.client
@@ -74,12 +79,12 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
 
   if (error) {
     console.error("Access request update failed:", error);
-    return NextResponse.json({ error: "Could not update access request." }, { status: 500 });
+    return privateJson({ error: "Could not update access request." }, { status: 500 });
   }
 
   if (!data) {
-    return NextResponse.json({ error: "Access request changed; refresh and retry." }, { status: 409 });
+    return privateJson({ error: "Access request changed; refresh and retry." }, { status: 409 });
   }
 
-  return NextResponse.json({ request: data });
+  return privateJson({ request: data });
 }
