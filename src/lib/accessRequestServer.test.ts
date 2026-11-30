@@ -70,7 +70,7 @@ it("keeps missing authentication and non-owner accounts denied", async () => {
   const getUser = jest
     .fn()
     .mockResolvedValue({
-      data: { user: { id: "fixture", email: "not-owner@example.test" } },
+      data: { user: { id: "fixture", email: "not-owner@example.test", email_confirmed_at: "2026-01-01" } },
       error: null,
     });
   jest.mocked(createClient).mockReturnValue({ auth: { getUser } } as never);
@@ -95,7 +95,7 @@ it("preserves the configured owner's access", async () => {
         getUser: jest
           .fn()
           .mockResolvedValue({
-            data: { user: { id: "fixture", email: "owner@example.test" } },
+            data: { user: { id: "fixture", email: "owner@example.test", email_confirmed_at: "2026-01-01" } },
             error: null,
           }),
       },
@@ -107,4 +107,13 @@ it("preserves the configured owner's access", async () => {
       }),
     ),
   ).toMatchObject({ ok: true, user: { id: "fixture" } });
+});
+
+it.each([
+  { id: "fixture", email: "owner@example.test" },
+  { id: "fixture", email: "owner@example.test", email_confirmed_at: "2026-01-01", is_anonymous: true },
+])("denies an unconfirmed or anonymous identity even when its email is on the owner allowlist", async user => {
+  jest.mocked(createClient).mockReturnValue({ auth: { getUser: jest.fn().mockResolvedValue({ data: { user }, error: null }) } } as never);
+  const result = await authorizeAccessOwner(new Request("http://localhost", { headers: { Authorization: "Bearer fixture" } }));
+  expect(result).toMatchObject({ ok: false, status: 401 });
 });

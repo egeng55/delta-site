@@ -29,7 +29,20 @@ function httpsUrl(hostname: string | null): string | null {
 }
 
 export function getSiteDeploymentMetadata(
-  environment: Environment = process.env,
+  // Next replaces direct env references at build time; an aliased process.env
+  // object cannot see the revision values supplied by next.config.ts.
+  environment: Environment = {
+    VERCEL: process.env.VERCEL,
+    VERCEL_GIT_COMMIT_SHA: process.env.VERCEL_GIT_COMMIT_SHA,
+    VERCEL_GIT_COMMIT_REF: process.env.VERCEL_GIT_COMMIT_REF,
+    VERCEL_ENV: process.env.VERCEL_ENV,
+    VERCEL_URL: process.env.VERCEL_URL,
+    VERCEL_PROJECT_PRODUCTION_URL: process.env.VERCEL_PROJECT_PRODUCTION_URL,
+    DELTA_SITE_BUILD_REVISION: process.env.DELTA_SITE_BUILD_REVISION,
+    DELTA_SITE_BUILD_BRANCH: process.env.DELTA_SITE_BUILD_BRANCH,
+    DELTA_SITE_BUILD_SOURCE: process.env.DELTA_SITE_BUILD_SOURCE,
+    NODE_ENV: process.env.NODE_ENV,
+  },
 ): SiteDeploymentMetadata {
   const vercelRevision = nonEmpty(environment.VERCEL_GIT_COMMIT_SHA);
   const buildRevision = nonEmpty(environment.DELTA_SITE_BUILD_REVISION);

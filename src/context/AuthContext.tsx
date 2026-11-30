@@ -15,7 +15,6 @@ import {
   Profile,
   ProfileUpdate,
   Subscription,
-  isDeveloperEmail,
 } from "@/lib/supabase";
 
 interface AuthUser {
@@ -60,6 +59,20 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+async function verifiedDisplayRole(userId: string): Promise<AuthUser["role"]> {
+  try {
+    const response = await fetch("/api/workspace/access", {
+      credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) return "user";
+    const { access } = await response.json();
+    if (access?.userId !== userId) return "user";
+    if (access.role === "owner" || access.role === "admin") return "admin";
+    if (access.role === "developer") return "developer";
+  } catch { /* Missing verified grants never elevate presentation authority. */ }
+  return "user";
+}
+
 interface AuthProviderProps {
   children: ReactNode;
   enableAuth?: boolean;
@@ -84,13 +97,14 @@ export function AuthProvider({
       const revision = ++profileRevision.current;
       try {
         // Fetch profile and subscription in parallel for better performance
-        const [profileResult, subResult] = await Promise.all([
+        const [profileResult, subResult, verifiedRole] = await Promise.all([
           getSupabase().from("profiles").select("*").eq("id", userId).single(),
           getSupabase()
             .from("subscriptions")
             .select("*")
             .eq("user_id", userId)
             .single(),
+          verifiedDisplayRole(userId),
         ]);
 
         if (identity.current !== userId || revision !== profileRevision.current)
@@ -115,13 +129,10 @@ export function AuthProvider({
         setSubscription(fetchedSubscription);
 
         // Calculate access
-        const isDev =
-          isDeveloperEmail(userEmail) ||
-          fetchedProfile?.role === "developer" ||
-          fetchedProfile?.role === "admin";
+        // Profile fields and public email configuration are not grants.
+        const isDev = verifiedRole === "developer" || verifiedRole === "admin";
         const hasPremium =
-          isDev ||
-          (fetchedSubscription?.status === "active" &&
+          Boolean(fetchedSubscription?.status === "active" &&
             fetchedSubscription?.plan !== "free" &&
             new Date(fetchedSubscription?.current_period_end || 0) >
               new Date());
@@ -140,9 +151,7 @@ export function AuthProvider({
           email: userEmail,
           name: fetchedProfile?.name || null,
           username: fetchedProfile?.username || userEmail.split("@")[0],
-          role:
-            fetchedProfile?.role ||
-            (isDeveloperEmail(userEmail) ? "developer" : "user"),
+          role: verifiedRole,
         });
       } catch {
         if (identity.current === userId && revision === profileRevision.current) {

@@ -15,3 +15,19 @@ it('accepts the served loopback host when Next normalizes its internal URL',asyn
   // The origin gate passes; the owner check (mocked out here) decides next.
   expect((await (await POST(request)).json()).error).not.toBe('same_origin_required');
 });
+
+it('rejects a chunked oversized invoice before any storage write',async()=>{
+ const insert=jest.fn();jest.mocked(observationClient).mockResolvedValue({owner:'verified-owner',client:{from:()=>({insert})}} as never);
+ const response=await POST(req('https://delta.test',{...invoice,padding:'x'.repeat(8001)}));
+ expect(response.status).toBe(413);expect(insert).not.toHaveBeenCalled();
+});
+
+it('times out a stalled invoice body and cancels its stream',async()=>{
+ jest.useFakeTimers();
+ const insert=jest.fn(),cancel=jest.fn();jest.mocked(observationClient).mockResolvedValue({owner:'verified-owner',client:{from:()=>({insert})}} as never);
+ const request=new NextRequest('https://delta.test/api/hq/invoices',{method:'POST',headers:{origin:'https://delta.test','content-type':'application/json'},body:new ReadableStream({cancel}),duplex:'half'});
+ try{
+  const pending=POST(request);await jest.advanceTimersByTimeAsync(5001);
+  expect((await pending).status).toBe(408);expect(cancel).toHaveBeenCalled();expect(insert).not.toHaveBeenCalled();
+ }finally{jest.useRealTimers();}
+});

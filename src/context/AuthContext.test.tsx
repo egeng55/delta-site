@@ -3,6 +3,9 @@ import { AuthProvider, useAuth } from './AuthContext';
 import { getSupabase } from '@/lib/supabase';
 jest.mock('@/lib/supabase', () => ({ getSupabase: jest.fn(), isDeveloperEmail: () => false }));
 const session = { user: { id: 'owner-fixture', email: 'owner@example.test' } };
+const originalFetch = global.fetch;
+beforeEach(() => { global.fetch = jest.fn().mockResolvedValue({ ok: false }); });
+afterEach(() => { global.fetch = originalFetch; });
 function Consumer() {
   const auth = useAuth();
   return <><span>{auth.isLoading ? 'loading' : auth.user?.id || 'signed-out'}</span><button onClick={() => auth.login('owner@example.test', 'fixture')}>Login</button></>;
@@ -42,4 +45,18 @@ it('keeps a valid identity when optional account reads fail, without inventing a
  jest.mocked(getSupabase).mockReturnValue({from,auth:{getSession:async()=>({data:{session}}),onAuthStateChange:()=>({data:{subscription:{unsubscribe:jest.fn()}}})}} as unknown as ReturnType<typeof getSupabase>);
  function Account(){const a=useAuth();return <span>{a.user?.id}:{a.access===null?'unknown':'known'}</span>;}
  try{render(<AuthProvider><Account/></AuthProvider>);await waitFor(()=>expect(warn).toHaveBeenCalledWith('account_details_unavailable'));expect(screen.getByText('owner-fixture:unknown')).toBeInTheDocument();}finally{warn.mockRestore();}
+});
+
+it.each([
+  [{ ok: false }, 'user'],
+  [{ ok: true, json: async () => ({ access: { userId: 'other-user', role: 'owner' } }) }, 'user'],
+  [{ ok: true, json: async () => ({ access: { userId: session.user.id, role: 'consumer' } }) }, 'user'],
+  [{ ok: true, json: async () => ({ access: { userId: session.user.id, role: 'owner' } }) }, 'admin'],
+])('uses verified access for displayed authority and never grants premium from editable profile metadata', async (response, role) => {
+  const from = jest.fn((table: string) => ({ select: () => ({ eq: () => ({ single: async () => ({ data: table === 'profiles' ? { role: 'admin', name: 'Fixture' } : null, error: null }) }) }) }));
+  jest.mocked(global.fetch).mockResolvedValue(response as Response);
+  jest.mocked(getSupabase).mockReturnValue({ from, auth: { getSession: async () => ({ data: { session } }), onAuthStateChange: () => ({ data: { subscription: { unsubscribe: jest.fn() } } }) } } as never);
+  function Role() { const a = useAuth(); return <span>{a.user?.role}:{a.access === null ? 'unknown' : String(a.access.hasPremiumAccess)}</span>; }
+  render(<AuthProvider><Role /></AuthProvider>);
+  expect(await screen.findByText(`${role}:false`)).toBeInTheDocument();
 });

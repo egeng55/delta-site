@@ -89,7 +89,7 @@ export async function authorizeAccessOwner(
   }
   const { data, error } = result;
 
-  if (error || !data.user?.email) {
+  if (error || !data.user?.email || data.user.is_anonymous || !data.user.email_confirmed_at) {
     return { ok: false, status: 401, error: "Authentication required." };
   }
 
