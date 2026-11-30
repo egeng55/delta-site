@@ -15,9 +15,9 @@ export const metadata: Metadata = {
   icons: {
     icon: [
       { url: "/delta-logo.svg", type: "image/svg+xml" },
-      { url: "/icon.png", type: "image/png" },
+      { url: "/favicon-48.png", type: "image/png", sizes: "48x48" },
     ],
-    apple: "/icon.png",
+    apple: { url: "/apple-touch-icon.png", sizes: "180x180" },
   },
   openGraph: {
     title: "Delta | Personal Intelligence OS",
